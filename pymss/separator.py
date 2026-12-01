@@ -106,7 +106,7 @@ def _xpu_runtime_available():
 
 
 #: ``--device`` aliases that resolve to a vendor PyTorch extension.
-_VENDOR_ALIASES = frozenset({"biren", "iluvatar", "metax", "enflame", "gcu", "mlu", "supa", "hygon", "musa", "moore"})
+_VENDOR_ALIASES = frozenset({"biren", "iluvatar", "metax", "enflame", "gcu", "mlu", "supa", "hygon", "musa", "moore", "tpu"})
 
 
 def _validate_device_ids(device_ids, device_count, backend):
@@ -167,7 +167,7 @@ def _resolve_public_device(device, inference_params, logger):
     if requested_device not in {"auto", "cpu", "cuda", "mps"}:
         raise ValueError(
             "device must be 'auto', 'cpu', 'cuda', 'mps', 'rocm', 'npu', 'xpu', 'mlx', "
-            "'biren', 'iluvatar', 'metax', 'enflame', 'gcu', 'mlu', 'supa', 'hygon', 'musa', or 'moore'"
+            "'biren', 'iluvatar', 'metax', 'enflame', 'gcu', 'mlu', 'supa', 'hygon', 'musa', 'moore', or 'tpu'"
         )
     return requested_device, inference_params
 
@@ -182,6 +182,26 @@ def _vendor_device_module(vendor):
     except Exception:
         pass
     return None
+
+
+def _accelerator_available(device_type):
+    """Return True when ``torch.accelerator`` reports an available backend.
+
+    ``torch_tpu`` gates ``torch.tpu.is_available``/``device_count`` behind an
+    "internal to TorchTPU" check and points callers at the ``torch.accelerator``
+    API, so that is what this uses.
+    """
+    try:
+        current = getattr(torch.accelerator, "current_accelerator", None)
+        if not callable(current) or current() is None:
+            return False
+        accelerator = current()
+        if accelerator.type != device_type:
+            return False
+        counter = getattr(torch.accelerator, "device_count", None)
+        return bool(callable(counter) and counter() > 0)
+    except Exception:  # noqa: BLE001 - an older torch has no accelerator API
+        return False
 
 
 def _select_private_device(device, device_ids, logger, profile):
@@ -199,6 +219,10 @@ def _select_private_device(device, device_ids, logger, profile):
     label = profile.vendor.upper()
     available = getattr(module, "is_available", None)
     counter = getattr(module, "device_count", None)
+    if profile.device_type == "tpu":
+        # torch_tpu rejects torch.tpu.device_count() the same way it rejects
+        # torch.tpu.set_device(); torch.accelerator is the public surface.
+        counter = getattr(torch.accelerator, "device_count")
     if module is None or (callable(available) and not available()):
         raise RuntimeError(f"device={device!r} requires an available {label} accelerator")
     device_count = int(counter()) if callable(counter) else 1
@@ -272,6 +296,15 @@ def _select_device(device, device_ids, logger):
             if usable:
                 logger.debug(f"auto device selected {alias} accelerator through torch.{device_type}")
                 return _select_private_device(device_type, device_ids, logger, profile)
+        # TPU is last: importing torch_tpu starts the libtpu runtime, so it is
+        # probed only after every cheaper backend has said no.
+        try:
+            device_type = prepare_device_alias("tpu")
+        except Exception:  # noqa: BLE001 - no torch_tpu, or no libtpu on this host
+            device_type = None
+        if device_type == "tpu" and _accelerator_available("tpu"):
+            logger.debug("auto device selected Google TPU through torch_tpu")
+            return _select_private_device(device_type, device_ids, logger, device_profile(device_type))
         if torch.backends.mps.is_available():
             logger.debug("Apple Silicon MPS/CoreML is available in Torch, setting Torch device to MPS")
             return "mps"
