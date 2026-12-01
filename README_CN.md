@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/logo-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./docs/assets/logo-light.svg" />
-  <img alt="pymss" src="./docs/assets/logo-light.svg" width="240" />
+  <img alt="pymss" src="./docs/assets/logo-light.svg" width="420" />
 </picture>
 
 <p><strong>高性能、全平台硬件兼容的纯 PyTorch 音乐源分离工具包。</strong></p>
